@@ -1,0 +1,171 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Transform: AWS::Serverless-2016-10-31
+Description: Restaurant reservations API
+
+
+Globals:
+  HttpApi:
+    Auth:
+      EnableIamAuthorizer: true
+
+
+Resources:
+  ReservationsFunction:
+    Type: AWS::Serverless::Function
+    Properties:      
+      CodeUri: src/reservations/
+      Handler: app.handler
+      Runtime: python3.13
+      Events:
+        HealthCheck:
+          Type: HttpApi
+          Properties:
+            Path: /health
+            Method: GET
+        CreateReservation:
+          Type: HttpApi
+          Properties:
+            Path: /reservations
+            Method: POST
+            Auth:
+              Authorizer: AWS_IAM
+        CancelReservation:
+          Type: HttpApi
+          Properties:
+            Path: /reservations/{reservation_id}
+            Method: DELETE
+            Auth:
+              Authorizer: AWS_IAM
+      Environment:
+        Variables:
+          DB_HOST: !GetAtt ReservationsDb.Endpoint.Address
+          DB_USER: reservations_app
+          DB_PASSWORD: !Sub '{{resolve:secretsmanager:${ReservationsAppSecret}:SecretString:password}}'
+
+      VpcConfig:
+        SubnetIds:
+          - !Ref AppSubnetA
+          - !Ref AppSubnetB
+        SecurityGroupIds:
+          - !Ref LambdaSecurityGroup
+      Policies:
+          - AWSLambdaVPCAccessExecutionRole
+      
+
+  ReservationsLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub "/aws/lambda/${ReservationsFunction}"
+      RetentionInDays: 7
+
+
+  ReservationsVpc:
+    Type: AWS::EC2::VPC
+    Properties:
+      CidrBlock: 10.40.0.0/16
+      EnableDnsSupport: true
+      EnableDnsHostnames: true
+
+  AppSubnetA:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref ReservationsVpc
+      CidrBlock: 10.40.1.0/24
+      AvailabilityZone: !Select [0, !GetAZs '']
+      MapPublicIpOnLaunch: false
+
+  AppSubnetB:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref ReservationsVpc
+      CidrBlock: 10.40.2.0/24
+      AvailabilityZone: !Select [1, !GetAZs '']
+      MapPublicIpOnLaunch: false
+
+  LambdaSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: Network access for the reservations Lambda
+      VpcId: !Ref ReservationsVpc
+
+  DatabaseSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: MySQL access from the reservations Lambda
+      VpcId: !Ref ReservationsVpc
+      SecurityGroupIngress:
+        - IpProtocol: tcp
+          FromPort: 3306
+          ToPort: 3306
+          SourceSecurityGroupId: !Ref LambdaSecurityGroup
+  ReservationsDbSubnetGroup:
+    Type: AWS::RDS::DBSubnetGroup
+    Properties:
+      DBSubnetGroupDescription: Private subnets for reservations MySQL
+      SubnetIds:
+        - !Ref AppSubnetA
+        - !Ref AppSubnetB
+  ReservationsDb:
+    Type: AWS::RDS::DBInstance
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Delete
+    Properties:
+      Engine: mysql
+      EngineVersion: 8.4.9
+      DBInstanceClass: db.t4g.micro
+      AllocatedStorage: '20'
+      StorageType: gp3
+      StorageEncrypted: true
+      DBName: reservations
+      MasterUsername: reservations_admin
+      ManageMasterUserPassword: true
+      DBSubnetGroupName: !Ref ReservationsDbSubnetGroup
+      VPCSecurityGroups:
+        - !Ref DatabaseSecurityGroup
+      PubliclyAccessible: false
+      MultiAZ: false
+      BackupRetentionPeriod: 1
+  DatabaseSetupFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: src/db_setup/
+      Handler: setup_db.handler
+      Runtime: python3.13
+      Timeout: 30
+      VpcConfig:
+        SubnetIds:
+          - !Ref AppSubnetA
+          - !Ref AppSubnetB
+        SecurityGroupIds:
+          - !Ref LambdaSecurityGroup
+      Policies:
+        - AWSLambdaVPCAccessExecutionRole
+      Environment:
+        Variables:
+          DB_HOST: !GetAtt ReservationsDb.Endpoint.Address
+          DB_USER: reservations_admin
+          DB_PASSWORD: !Sub '{{resolve:secretsmanager:${ReservationsDb.MasterUserSecret.SecretArn}:SecretString:password}}'
+          APP_DB_PASSWORD: !Sub '{{resolve:secretsmanager:${ReservationsAppSecret}:SecretString:password}}'
+
+
+  DatabaseSetupLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub '/aws/lambda/${DatabaseSetupFunction}'
+      RetentionInDays: 7
+  ReservationsAppSecret:
+    Type: AWS::SecretsManager::Secret
+    Properties:
+      Description: MySQL password for the reservations API
+      GenerateSecretString:
+        SecretStringTemplate: '{"username":"reservations_app"}'
+        GenerateStringKey: password
+        PasswordLength: 32
+
+Outputs:
+  HealthUrl:
+    Description: HTTPS endpoint for the health check
+    Value: !Sub "https://${ServerlessHttpApi}.execute-api.${AWS::Region}.${AWS::URLSuffix}/health"
+  DatabaseHost:
+    Description: Private MySQL hostname
+    Value: !GetAtt ReservationsDb.Endpoint.Address

@@ -1,0 +1,4 @@
+mysql-connector-python==9.7.0
+python-dotenv==1.2.4
+boto3==1.42.0
+Faker==37.12.0
