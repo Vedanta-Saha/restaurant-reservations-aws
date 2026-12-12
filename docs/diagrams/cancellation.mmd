@@ -1,0 +1,11 @@
+flowchart TD
+    Find["Find reservation; lock dinner slot"] --> Read["Read and lock current status"]
+    Read --> Status{"Reservation status"}
+    Status -->|"Already cancelled"| Unchanged["Return 200 without further changes"]
+    Status -->|"Waitlisted"| Cancel["Mark cancelled"]
+    Status -->|"Confirmed"| Waiting{"Active waiter?"}
+    Waiting -->|"Yes"| Promote["Promote earliest ticket; count unchanged"]
+    Waiting -->|"No"| Free["Decrease confirmed count"]
+    Promote --> Cancel
+    Free --> Cancel
+    Cancel --> Commit["Commit all changes; return 200"]

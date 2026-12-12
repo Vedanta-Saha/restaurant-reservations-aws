@@ -1,0 +1,15 @@
+flowchart TB
+    Client["Client / test scripts"] -->|"HTTPS + SigV4 for writes"| API["API Gateway<br/>HTTP API"]
+    subgraph VPC["VPC - two private subnets"]
+        Booking["Reservations<br/>Lambda"]
+        Setup["Database setup<br/>Lambda"]
+        DB[("Private RDS MySQL")]
+        Booking -->|"TLS / 3306 - app user"| DB
+        Setup -->|"TLS / 3306 - admin user"| DB
+    end
+    API --> Booking
+    Developer["Developer / test driver"] -->|"Direct invocation"| Setup
+    Secrets["Secrets Manager"] -.->|"Resolved at deployment"| Booking
+    Secrets -.->|"Admin and app credentials"| Setup
+    Booking -.-> Logs["CloudWatch Logs"]
+    Setup -.-> Logs

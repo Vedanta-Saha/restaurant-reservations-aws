@@ -1,0 +1,12 @@
+flowchart TD
+    Input["Validate request and optional key"] --> Saved{"Existing key?"}
+    Saved -->|"Matching payload"| Replay["Return original 201 response"]
+    Saved -->|"Different payload"| Conflict["409 Conflict"]
+    Saved -->|"No / key omitted"| Lock["Lock dinner slot: SELECT FOR UPDATE"]
+    Lock --> Capacity{"Place available?"}
+    Capacity -->|"Yes"| Confirm["Increment confirmed count"]
+    Capacity -->|"No"| Wait["Allocate next waitlist ticket"]
+    Confirm --> Insert["Insert reservation with optional unique key"]
+    Wait --> Insert
+    Insert --> Commit["Commit counter and reservation together"]
+    Insert -->|"Concurrent duplicate key"| Undo["Roll back; read winner; replay or conflict"]

@@ -1,0 +1,13 @@
+﻿flowchart TB
+    subgraph Package["Build and publish"]
+        direction LR
+        Source["Python + requirements<br/>+ SAM template"] --> Build["sam build"]
+        Build --> Deploy["sam deploy<br/>Upload artifacts"]
+    end
+    subgraph Provision["Provision and verify"]
+        direction LR
+        Stack["CloudFormation<br/>resources"] --> Setup["Invoke setup<br/>Lambda"]
+        Setup --> Ready["Tables + slot<br/>+ app permissions"]
+        Ready --> Test["Signed API +<br/>database checks"]
+    end
+    Package --> Provision

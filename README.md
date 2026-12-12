@@ -1,4 +1,4 @@
-﻿# Restaurant Reservations on AWS
+# Restaurant Reservations on AWS
 
 **A concurrency-safe booking API with retry protection and automatic waitlist promotion.**
 
@@ -49,23 +49,9 @@ booking order.
 
 ## Architecture
 
-```mermaid
-flowchart LR
-    Client["Client / test scripts"] -->|"HTTPS + SigV4 for writes"| API["API Gateway HTTP API"]
-    subgraph VPC["VPC - two private subnets"]
-        Booking["Reservations Lambda"]
-        Setup["Database setup Lambda"]
-        DB[("Private RDS MySQL")]
-        Booking -->|"TLS / 3306 - app user"| DB
-        Setup -->|"TLS / 3306 - admin user"| DB
-    end
-    API --> Booking
-    Developer["Developer / test driver"] -->|"Direct invocation"| Setup
-    Secrets["Secrets Manager"] -.->|"Resolved at deployment"| Booking
-    Secrets -.->|"Admin and app credentials"| Setup
-    Booking -.-> Logs["CloudWatch Logs"]
-    Setup -.-> Logs
-```
+Static diagrams are included below; editable Mermaid sources are in [docs/diagrams](./docs/diagrams/).
+
+![AWS architecture](./docs/diagrams/architecture.svg)
 
 | Technology | Role |
 | --- | --- |
@@ -91,15 +77,7 @@ Both Lambda packages include the RDS CA certificate bundle.
 
 ### Deployment pipeline
 
-```mermaid
-flowchart LR
-    Source["Python + requirements + template"] --> Build["sam build"]
-    Build --> Deploy["sam deploy / S3 artifacts"]
-    Deploy --> Stack["CloudFormation resources"]
-    Stack --> Setup["Invoke setup Lambda"]
-    Setup --> Ready["Tables + demo slot + app permissions"]
-    Ready --> Test["Signed API and database checks"]
-```
+![Deployment pipeline](./docs/diagrams/deployment.svg)
 
 SAM and the setup function are not steps in every customer's booking request.
 
@@ -322,20 +300,7 @@ Unsigned writes are rejected by API Gateway before Lambda runs.
 
 ### Booking and retry flow
 
-```mermaid
-flowchart TD
-    Input["Validate request and optional key"] --> Saved{"Existing key?"}
-    Saved -->|"Matching payload"| Replay["Return original 201 response"]
-    Saved -->|"Different payload"| Conflict["409 Conflict"]
-    Saved -->|"No / key omitted"| Lock["Lock dinner slot: SELECT FOR UPDATE"]
-    Lock --> Capacity{"Place available?"}
-    Capacity -->|"Yes"| Confirm["Increment confirmed count"]
-    Capacity -->|"No"| Wait["Allocate next waitlist ticket"]
-    Confirm --> Insert["Insert reservation with optional unique key"]
-    Wait --> Insert
-    Insert --> Commit["Commit counter and reservation together"]
-    Insert -->|"Concurrent duplicate key"| Undo["Roll back; read winner; replay or conflict"]
-```
+![Booking and retry flow](./docs/diagrams/booking.svg)
 
 For one slot, the transaction holding its row lock decides availability before
 another can update it. The unique key is the final safeguard if two retries both
@@ -345,19 +310,7 @@ failures also roll back the transaction.
 
 ### Cancellation flow
 
-```mermaid
-flowchart TD
-    Find["Find reservation; lock dinner slot"] --> Read["Read and lock current status"]
-    Read --> Status{"Reservation status"}
-    Status -->|"Already cancelled"| Unchanged["Return 200 without further changes"]
-    Status -->|"Waitlisted"| Cancel["Mark cancelled"]
-    Status -->|"Confirmed"| Waiting{"Active waiter?"}
-    Waiting -->|"Yes"| Promote["Promote earliest ticket; count unchanged"]
-    Waiting -->|"No"| Free["Decrease confirmed count"]
-    Promote --> Cancel
-    Free --> Cancel
-    Cancel --> Commit["Commit all changes; return 200"]
-```
+![Cancellation and waitlist promotion flow](./docs/diagrams/cancellation.svg)
 
 Booking and cancellation take the **same slot lock**, so new arrivals cannot take
 a freed place ahead of an existing waiter. Repeated cancellations cannot release
